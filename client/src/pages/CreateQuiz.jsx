@@ -25,13 +25,18 @@ import DashboardLayout from '../layouts/DashboardLayout.jsx';
 import api, { getApiErrorMessage } from '../services/api.js';
 import { QuizParticipantsModal } from './QuizLibrary.jsx';
 
-const EMPTY_QUESTION_FORM = {
+const createEmptyQuestionForm = () => ({
   questionText: '',
   options: ['', '', '', ''],
   correctAnswer: '',
   marks: 1,
   explanation: '',
-};
+});
+
+const createClientQuestionKey = () =>
+  typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : `local-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
 const DIFFICULTY_OPTIONS = [
   { value: 'beginner', label: 'Beginner' },
@@ -65,7 +70,7 @@ export default function CreateQuiz() {
   // Question modal state
   const [questionModalOpen, setQuestionModalOpen] = useState(false);
   const [editingQuestionIndex, setEditingQuestionIndex] = useState(null);
-  const [questionForm, setQuestionForm] = useState(EMPTY_QUESTION_FORM);
+  const [questionForm, setQuestionForm] = useState(createEmptyQuestionForm);
   const [questionErrors, setQuestionErrors] = useState({});
   const [questionBusy, setQuestionBusy] = useState(false);
 
@@ -178,7 +183,7 @@ export default function CreateQuiz() {
       } else {
         const { data } = await api.post('/quizzes', {
           ...payload,
-          questions,
+          questions: questions.map(({ _clientKey, ...questionData }) => questionData),
         });
         setSuccessMessage(
           targetStatus === 'published'
@@ -195,9 +200,15 @@ export default function CreateQuiz() {
   };
 
   // Question builder handlers
+  const handleCloseQuestionModal = useCallback(() => {
+    if (!questionBusy) {
+      setQuestionModalOpen(false);
+    }
+  }, [questionBusy]);
+
   const openAddQuestionModal = () => {
     setEditingQuestionIndex(null);
-    setQuestionForm(EMPTY_QUESTION_FORM);
+    setQuestionForm(createEmptyQuestionForm());
     setQuestionErrors({});
     setQuestionModalOpen(true);
   };
@@ -225,7 +236,9 @@ export default function CreateQuiz() {
       nextOptions[idx] = value;
 
       const nextCorrect =
-        prev.correctAnswer === previousOpt ? value : prev.correctAnswer;
+        prev.correctAnswer !== '' && prev.correctAnswer === previousOpt
+          ? value
+          : prev.correctAnswer;
 
       return {
         ...prev,
@@ -304,10 +317,17 @@ export default function CreateQuiz() {
     } else {
       if (editingQuestionIndex !== null) {
         setQuestions((prev) =>
-          prev.map((q, idx) => (idx === editingQuestionIndex ? payload : q))
+          prev.map((q, idx) =>
+            idx === editingQuestionIndex
+              ? { ...payload, _clientKey: q._clientKey || createClientQuestionKey() }
+              : q
+          )
         );
       } else {
-        setQuestions((prev) => [...prev, payload]);
+        setQuestions((prev) => [
+          ...prev,
+          { ...payload, _clientKey: createClientQuestionKey() },
+        ]);
       }
       setQuestionModalOpen(false);
     }
@@ -550,9 +570,11 @@ export default function CreateQuiz() {
               />
             ) : (
               <div className="space-y-4">
-                {questions.map((question, index) => (
+                {questions.map((question, index) => {
+                  const questionKey = question._id || question._clientKey || `q-${index}`;
+                  return (
                   <div
-                    key={question._id || `q-${index}`}
+                    key={questionKey}
                     className="rounded-2xl border border-slate-200 bg-slate-50/60 p-5"
                   >
                     <div className="flex flex-wrap items-start justify-between gap-3">
@@ -596,7 +618,7 @@ export default function CreateQuiz() {
                         const isCorrect = opt === question.correctAnswer;
                         return (
                           <div
-                            key={`${index}-opt-${optIdx}`}
+                            key={`${questionKey}-opt-${optIdx}`}
                             className={`flex items-center justify-between rounded-xl border px-3 py-2 text-xs ${
                               isCorrect
                                 ? 'border-emerald-300 bg-emerald-50 font-semibold text-emerald-800'
@@ -617,7 +639,8 @@ export default function CreateQuiz() {
                       })}
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </Card>
@@ -627,7 +650,7 @@ export default function CreateQuiz() {
       {/* Add / Edit Question Modal */}
       <Modal
         isOpen={questionModalOpen}
-        onClose={() => !questionBusy && setQuestionModalOpen(false)}
+        onClose={handleCloseQuestionModal}
         size="lg"
         title={editingQuestionIndex !== null ? 'Edit Question' : 'Add Question'}
         description="Provide the question prompt, 4 distinct answer options, correct answer, and marks."
